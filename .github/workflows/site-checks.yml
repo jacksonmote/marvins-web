@@ -39,7 +39,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          # Node.js 22, at least 22.22: html-validate 11 needs it (and Lighthouse
+          # CI, from the same lockfile, needs 22.19). The newer 22.x already on
+          # the runner is used as is.
+          node-version: "^22.22.0"
           cache: npm
           cache-dependency-path: .github/tools/package-lock.json
       # Installs the exact versions in .github/tools/package-lock.json, with
@@ -86,7 +89,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          # Same Node.js as the HTML validation job
+          node-version: "^22.22.0"
       # Offline file list, manifest, structured data, local file references,
       # privacy and accessibility footer links, outside requests, and the
       # Content-Security-Policy

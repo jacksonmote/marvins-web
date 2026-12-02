@@ -179,7 +179,7 @@ A pull request can be merged into `main` only after these five checks pass: **HT
 
 If a check fails, GitHub emails the repo owner. Open the failed run in the Actions tab to see which line or link caused it.
 
-To run the HTML and site-file checks locally (requires Node.js), first install the CI tools from the project folder. Do this once, and again whenever `.github/tools/package-lock.json` changes:
+To run the HTML and site-file checks locally (requires Node.js 22.22 or newer, or 24.8 or newer), first install the CI tools from the project folder. Do this once, and again whenever `.github/tools/package-lock.json` changes:
 
 ```bash
 npm ci --ignore-scripts --prefix .github/tools
@@ -194,13 +194,13 @@ node .github/scripts/check-site.js
 
 ### CI tools and updates
 
-The website has no dependencies, but the checks do. html-validate and Lighthouse CI are listed at exact versions in `.github/tools/package.json`, and `.github/tools/package-lock.json` pins every package they depend on, each with a checksum. The workflows install them with `npm ci --ignore-scripts --prefix .github/tools` and run that installed copy (never `npx`), so every run uses exactly the locked versions. The packages underneath html-validate and Lighthouse CI stay at their locked versions until one of those two is updated. Package install scripts are blocked three ways: the `--ignore-scripts` flag, `ignore-scripts=true` in `.github/tools/.npmrc`, and `npm_config_ignore_scripts` in each job. So installing the tools never runs code from a package. It also means Lighthouse CI doesn't download its own browser; it uses the Chrome already installed on GitHub's machines (or on your computer, locally). `.github/tools/package.json` has no `scripts` section, and GitHub Pages doesn't publish the `.github` folder.
+The website has no dependencies, but the checks do. html-validate and Lighthouse CI are listed at exact versions in `.github/tools/package.json`, and `.github/tools/package-lock.json` pins every package they depend on, each with a checksum. The workflows install them with `npm ci --ignore-scripts --prefix .github/tools` and run that installed copy (never `npx`), so every run uses exactly the locked versions. The packages underneath html-validate and Lighthouse CI stay at their locked versions until one of those two is updated. Package install scripts are blocked three ways: the `--ignore-scripts` flag, `ignore-scripts=true` in `.github/tools/.npmrc`, and `npm_config_ignore_scripts` in each job. So installing the tools never runs code from a package. It also means Lighthouse CI doesn't download its own browser; it uses the Chrome already installed on GitHub's machines (or on your computer, locally). `.github/tools/package.json` has no `scripts` section, and GitHub Pages doesn't publish the `.github` folder. Lighthouse's error reporting (crash reports sent to Sentry) is off in our runs and must stay off: nothing passes `--enable-error-reporting`, and Lighthouse turns it off when it runs without a terminal or with `CI` set, as it does under Lighthouse CI. Lighthouse remembers an earlier answer to its "May we anonymously report" question, and a saved yes from running Lighthouse by hand would apply to local Lighthouse CI runs too. Lighthouse keeps that answer in `~/.config/configstore/lighthouse.json` (`isErrorReportingEnabled`); set it to `false` if it says `true`.
 
 The actions used by the workflows (Site checks and Lighthouse) are pinned to full commit SHAs, with the version in a comment. Each week, **Dependabot** (`.github/dependabot.yml`) opens a pull request when a pinned action has a newer release that has been out for at least 7 days. To review one, check that it changes only the pinned SHA and version comment, read the release notes it links to, and merge it if the Site checks and Lighthouse runs pass.
 
 **lychee.** The Link check job's action (`lycheeverse/lychee-action`) downloads the lychee program itself when it runs, so the lychee version is set in `.github/workflows/site-checks.yml` (`lycheeVersion: v0.24.2`) instead of being left to the action's default, and Dependabot doesn't change it. When Dependabot updates the action, open its `action.yml` at the new version, find the default under `lycheeVersion`, and if it's newer, raise `lycheeVersion` to match in the same pull request (or a follow-up), after checking that the lychee release is at least 14 days old. lychee is given no GitHub token (`token: ""`); it only uses one to avoid GitHub's rate limits, and the site's few github.com links stay well under them. If the Link check ever starts failing on github.com links, remove the `token` line so the action passes the job's read-only token again.
 
-**Updating the CI tools by hand.** Dependabot can't open pull requests for the tools right now: GitHub rejects the pull requests it tries to open for `.github/tools/`. So its version updates for the tools are turned off (`open-pull-requests-limit: 0`). Dependabot alerts still cover the lockfile, so known security problems in the tools show up under the repo's **Security** tab. Dependabot still tries to open a security fix for a new alert, and that attempt shows up as a failed Dependabot run in the Actions tab. That failure is expected; make the update by hand instead. When there's a newer release, or an alert that a newer release fixes:
+**Updating the CI tools by hand.** Dependabot can't open pull requests for the tools right now: GitHub rejects the pull requests it tries to open for `.github/tools/`. So its version updates for the tools are turned off (`open-pull-requests-limit: 0`). Dependabot alerts still cover the lockfile, so known security problems in the tools show up under the repo's **Security** tab. GitHub closes some low-impact alerts for development-only packages on its own (marked "auto-dismissed"), so also run `npm audit --prefix .github/tools`, which lists every known problem in the lockfile. Dependabot still tries to open a security fix for a new alert, and that attempt shows up as a failed Dependabot run in the Actions tab. That failure is expected; make the update by hand instead. When there's a newer release, or an alert that a newer release fixes:
 
 1. With the tools installed (see above), check what's newer and when each release came out:
 
@@ -212,13 +212,18 @@ The actions used by the workflows (Site checks and Lighthouse) are pinned to ful
 
    Wait until a release has been out for at least 14 days, since a bad release is usually caught and withdrawn by then. The one exception is a release that fixes a serious security alert; that can go ahead sooner, after reading its release notes.
 
-2. On a new branch, set the new exact version (no `^`) in `.github/tools/package.json`, then update the lockfile with Node.js 22, the version CI uses. This doesn't run any package scripts:
+2. On a new branch, set the new exact version (no `^`) in `.github/tools/package.json`. Then update the lockfile with Node.js 22, the version CI uses (22.22 or newer, with the npm 10.9.x that comes with it), always with `--before` set to exactly 14 days ago. html-validate and Lighthouse CI depend on hundreds of other packages, and npm picks a version for each of them when the lockfile changes. `--before` makes it pick only versions published before that time, so the 14-day wait covers every package in the tree, not just the two tools. Run it from inside `.github/tools`: on Windows, npm 10 mistakes `npm install --prefix .github/tools` for a global install of the current folder and fails. This doesn't run any package scripts:
 
    ```bash
-   npm install --ignore-scripts --prefix .github/tools
+   node -e "console.log(new Date(Date.now() - 14 * 864e5).toISOString())"
+   cd .github/tools
+   npm install --ignore-scripts --before=2026-01-01T00:00:00.000Z
+   cd ../..
    ```
 
-3. Read the release notes, check that only `.github/tools/package.json` and `package-lock.json` changed, run the checks locally (above and under [Lighthouse](#lighthouse)), and open a pull request. If a Lighthouse CI update changes the scores, compare its reports with `main` before merging.
+   Replace the example date with the one the first command prints. For a release that fixes a serious security alert (the exception in step 1), the date can be later, just after that release and the fixed packages it needs, after reading their release notes; never use a later date for any other reason. If npm can't find versions that fit, wait rather than moving the date.
+
+3. Read the release notes, check that only `.github/tools/package.json` and `package-lock.json` changed, check that `npm audit --prefix .github/tools` finds no problems it didn't find before, run the checks locally (above and under [Lighthouse](#lighthouse)), and open a pull request. Say in it which `--before` date and which Node.js and npm versions were used. If a Lighthouse CI update changes the scores, compare its reports with `main` before merging.
 
 Never change versions in `package-lock.json` by editing it directly, and don't add `overrides` to force a dependency outside the range its parent package asks for.
 
@@ -236,7 +241,7 @@ If a run fails on Performance alone and the change couldn't have affected it, us
 
 Settings and minimum scores are in `.github/lighthouse/lighthouserc.json`. On the 404 page only, one SEO audit is turned off: "is crawlable", since that page is `noindex` on purpose. Lighthouse's full-page screenshot is turned off because taking it scrolls the whole page into view, which would load the Google map. The reports (HTML and JSON) are attached to each run as artifacts for 14 days (open the run and look under **Artifacts**). They are never uploaded to a public report server.
 
-To run it locally (requires Node.js and Chrome), first install the CI tools from the project folder with `npm ci --ignore-scripts --prefix .github/tools` (see [Automated checks](#automated-checks)). Then:
+To run it locally (requires Chrome and Node.js 22.22 or newer, or 24.8 or newer), first install the CI tools from the project folder with `npm ci --ignore-scripts --prefix .github/tools` (see [Automated checks](#automated-checks)). Then:
 
 ```bash
 .github/tools/node_modules/.bin/lhci collect --config=.github/lighthouse/lighthouserc.json --url=http://localhost/ --url=http://localhost/privacy/ --url=http://localhost/accessibility/
