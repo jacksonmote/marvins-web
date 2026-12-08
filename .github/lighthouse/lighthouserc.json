@@ -2,10 +2,7 @@
   "ci": {
     "collect": {
       "staticDistDir": ".",
-      "numberOfRuns": 3,
-      "settings": {
-        "disableFullPageScreenshot": true
-      }
+      "numberOfRuns": 3
     },
     "assert": {
       "assertMatrix": [

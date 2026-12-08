@@ -88,7 +88,7 @@ assets/                          Banner (JPEG plus 480, 800, and 1200 px WebP ve
 assets/fonts/                    Self-hosted WOFF2 fonts (Bowlby One, Libre Franklin) and their OFL license
 .github/workflows/site-checks.yml  Automated HTML, link, and site-file checks
 .github/workflows/lighthouse.yml   Automated Lighthouse scores for the homepage, privacy page, accessibility page, and 404 page
-.github/lighthouse/lighthouserc.json  Lighthouse CI settings and minimum scores (kept out of the repo root so the site doesn't publish it)
+.github/lighthouse/lighthouserc.json  Lighthouse CI minimum scores and number of runs (kept out of the repo root so the site doesn't publish it; Lighthouse's settings are passed in lighthouse.yml, see Lighthouse)
 .github/scripts/check-site.js    Checks offline files, manifest, structured data, local file references, privacy and accessibility footer links, outside requests, the Content-Security-Policy, and that no link opens a new tab
 .github/tools/package.json       CI-only tools (html-validate, Lighthouse CI) at exact versions; not part of the website
 .github/tools/package-lock.json  Exact versions of those tools and everything they depend on
@@ -239,17 +239,23 @@ The **Lighthouse** workflow runs [Lighthouse CI](https://github.com/GoogleChrome
 
 If a run fails on Performance alone and the change couldn't have affected it, use **Re-run failed jobs** first, since GitHub's machines vary in speed.
 
-Settings and minimum scores are in `.github/lighthouse/lighthouserc.json`. On the 404 page only, one SEO audit is turned off: "is crawlable", since that page is `noindex` on purpose. Lighthouse's full-page screenshot is turned off because taking it scrolls the whole page into view, which would load the Google map. The reports (HTML and JSON) are attached to each run as artifacts for 14 days (open the run and look under **Artifacts**). They are never uploaded to a public report server.
+Minimum scores and the number of runs are in `.github/lighthouse/lighthouserc.json`. Lighthouse's settings are passed on the command line of each `collect` command instead (`SETTINGS` in `.github/workflows/lighthouse.yml`), because any `--collect.settings.*` flag on the command line replaces the config file's whole `settings` block, not just that one setting: a setting kept in the file would be silently dropped by every command that also passes one (Lighthouse CI merges the two only one level deep). So the config file has no `settings` block; keep it that way, and pass every setting a command needs on that command. The settings are:
+
+- `--collect.settings.disableFullPageScreenshot` on every command. Lighthouse's full-page screenshot is taken by resizing the page to its full height, which brings the Location section into view and loads the Google map.
+- `--collect.settings.preset=desktop` on the desktop commands (phone settings are Lighthouse's default).
+- `--collect.settings.skipAudits=is-crawlable` on the 404 page only: the "is crawlable" SEO audit is turned off there, since that page is `noindex` on purpose.
+
+To check that a setting took effect, open a report's JSON and look at `configSettings` (for example, `disableFullPageScreenshot` should be `true`, and there should be no `fullPageScreenshot` entry). The reports (HTML and JSON) are attached to each run as artifacts for 14 days (open the run and look under **Artifacts**). They are never uploaded to a public report server.
 
 To run it locally (requires Chrome and Node.js 22.22 or newer, or 24.8 or newer), first install the CI tools from the project folder with `npm ci --ignore-scripts --prefix .github/tools` (see [Automated checks](#automated-checks)). Then:
 
 ```bash
-.github/tools/node_modules/.bin/lhci collect --config=.github/lighthouse/lighthouserc.json --url=http://localhost/ --url=http://localhost/privacy/ --url=http://localhost/accessibility/
-.github/tools/node_modules/.bin/lhci collect --config=.github/lighthouse/lighthouserc.json --additive --url=http://localhost/404.html --collect.settings.skipAudits=is-crawlable
+.github/tools/node_modules/.bin/lhci collect --config=.github/lighthouse/lighthouserc.json --collect.settings.disableFullPageScreenshot --url=http://localhost/ --url=http://localhost/privacy/ --url=http://localhost/accessibility/
+.github/tools/node_modules/.bin/lhci collect --config=.github/lighthouse/lighthouserc.json --collect.settings.disableFullPageScreenshot --additive --url=http://localhost/404.html --collect.settings.skipAudits=is-crawlable
 .github/tools/node_modules/.bin/lhci assert --config=.github/lighthouse/lighthouserc.json
 ```
 
-Add `--collect.settings.preset=desktop` to both `collect` commands for desktop settings. To save the HTML and JSON reports to `.lighthouseci/reports/`, also run `.github/tools/node_modules/.bin/lhci upload --config=.github/lighthouse/lighthouserc.json`. Everything goes in `.lighthouseci/`, which git ignores and the site-file check skips. The Lighthouse CI version is set by `.github/tools/package-lock.json` (see [CI tools and updates](#ci-tools-and-updates)).
+These are the phone settings. For desktop settings, add `--collect.settings.preset=desktop` to both `collect` commands, the same as the workflow does. To save the HTML and JSON reports to `.lighthouseci/reports/`, also run `.github/tools/node_modules/.bin/lhci upload --config=.github/lighthouse/lighthouserc.json`. Everything goes in `.lighthouseci/`, which git ignores and the site-file check skips. The Lighthouse CI version is set by `.github/tools/package-lock.json` (see [CI tools and updates](#ci-tools-and-updates)).
 
 ## License
 
