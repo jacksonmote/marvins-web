@@ -3,9 +3,11 @@
 # before it reaches main. Runs on every pull request into main, every push to
 # main, and on demand (Actions tab > Lighthouse > Run workflow).
 #
-# Settings and score thresholds are in .github/lighthouse/lighthouserc.json (not
-# the repo root, which GitHub Pages publishes). Reports are saved as a workflow
-# artifact for 14 days; nothing is uploaded to a public report server.
+# Score thresholds and the number of runs are in
+# .github/lighthouse/lighthouserc.json (not the repo root, which GitHub Pages
+# publishes). Lighthouse's settings are passed on the command line instead (see
+# SETTINGS below). Reports are saved as a workflow artifact for 14 days; nothing
+# is uploaded to a public report server.
 #
 # Lighthouse CI is installed from the CI-only lockfile in .github/tools/ with
 # package scripts blocked, so nothing is downloaded with npx and no browser is
@@ -47,6 +49,16 @@ jobs:
       # package-lock.json)
       LHCI: .github/tools/node_modules/.bin/lhci
       CONFIG: .github/lighthouse/lighthouserc.json
+      # Lighthouse settings for every collect command below, all on the command
+      # line. Any --collect.settings.* flag replaces the config file's whole
+      # "settings" block (not just that one setting), so lighthouserc.json has
+      # no settings block and each command passes every setting it needs.
+      # disableFullPageScreenshot: taking the full-page screenshot resizes the
+      # page to its full height, which brings the map into view and loads the
+      # Google Maps embed. Written out as =true so an edit can't quietly give it
+      # another value. The "Check Lighthouse settings" step below fails if any
+      # report ran without these settings.
+      SETTINGS: --collect.settings.disableFullPageScreenshot=true ${{ matrix.preset }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,17 +80,24 @@ jobs:
       # Lighthouse CI serves the repo root as a static site (no build step), so
       # /privacy/ loads privacy/index.html the way GitHub Pages does. 3 runs per page.
       - name: Run Lighthouse on /, /privacy/, and /accessibility/
-        run: $LHCI collect --config=$CONFIG ${{ matrix.preset }} --url=http://localhost/ --url=http://localhost/privacy/ --url=http://localhost/accessibility/
+        run: $LHCI collect --config=$CONFIG $SETTINGS --url=http://localhost/ --url=http://localhost/privacy/ --url=http://localhost/accessibility/
 
       # The 404 page is collected separately so one SEO audit can be turned off
       # for it alone (it stays on for the other pages): is-crawlable, because
       # the page has <meta name="robots" content="noindex"> on purpose, so
-      # search engines don't index "Page not found".
+      # search engines don't index "Page not found". It gets the same SETTINGS
+      # plus skipAudits.
       - name: Run Lighthouse on /404.html
         run: >-
-          $LHCI collect --config=$CONFIG ${{ matrix.preset }} --additive
+          $LHCI collect --config=$CONFIG $SETTINGS --additive
           --url=http://localhost/404.html
           --collect.settings.skipAudits=is-crawlable
+
+      # Scores stay at 100 even when a setting is dropped, so check every
+      # report's settings: disableFullPageScreenshot true, this job's form
+      # factor, and skipAudits only on the 404 page (is-crawlable)
+      - name: Check Lighthouse settings
+        run: node .github/scripts/check-lighthouse-settings.js ${{ matrix.form-factor }}
 
       # Save the HTML and JSON reports before checking scores, so they are
       # available even when the check fails
