@@ -55,8 +55,10 @@ jobs:
       # no settings block and each command passes every setting it needs.
       # disableFullPageScreenshot: taking the full-page screenshot resizes the
       # page to its full height, which brings the map into view and loads the
-      # Google Maps embed.
-      SETTINGS: --collect.settings.disableFullPageScreenshot ${{ matrix.preset }}
+      # Google Maps embed. Written out as =true so an edit can't quietly give it
+      # another value. The "Check Lighthouse settings" step below fails if any
+      # report ran without these settings.
+      SETTINGS: --collect.settings.disableFullPageScreenshot=true ${{ matrix.preset }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,6 +92,12 @@ jobs:
           $LHCI collect --config=$CONFIG $SETTINGS --additive
           --url=http://localhost/404.html
           --collect.settings.skipAudits=is-crawlable
+
+      # Scores stay at 100 even when a setting is dropped, so check every
+      # report's settings: disableFullPageScreenshot true, this job's form
+      # factor, and skipAudits only on the 404 page (is-crawlable)
+      - name: Check Lighthouse settings
+        run: node .github/scripts/check-lighthouse-settings.js ${{ matrix.form-factor }}
 
       # Save the HTML and JSON reports before checking scores, so they are
       # available even when the check fails
