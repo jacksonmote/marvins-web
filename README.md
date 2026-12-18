@@ -213,18 +213,19 @@ The actions used by the workflows (Site checks and Lighthouse) are pinned to ful
 
    Wait until a release has been out for at least 14 days, since a bad release is usually caught and withdrawn by then. The one exception is a release that fixes a serious security alert; that can go ahead sooner, after reading its release notes.
 
-2. On a new branch, set the new exact version (no `^`) in `.github/tools/package.json`. Then update the lockfile with Node.js 22, the version CI uses (22.22 or newer, with the npm 10.9.x that comes with it), always with `--before` set to exactly 14 days ago. html-validate and Lighthouse CI depend on hundreds of other packages, and npm picks a version for each of them when the lockfile changes. `--before` makes it pick only versions published before that time, so the 14-day wait covers every package in the tree, not just the two tools. Run it from inside `.github/tools`: on Windows, npm 10 mistakes `npm install --prefix .github/tools` for a global install of the current folder and fails. This doesn't run any package scripts:
+2. On a new branch, set the new exact version (no `^`) in `.github/tools/package.json`. Then update the lockfile with Node.js 22, the version CI uses (22.22 or newer, with the npm 10.9.x that comes with it), always with `--before` set to exactly 14 days ago. html-validate and Lighthouse CI depend on hundreds of other packages, and npm picks a version for each of them when the lockfile changes. `--before` makes it pick only versions published before that time, so the 14-day wait covers every package in the tree, not just the two tools. Delete `package-lock.json` and `node_modules` first, so npm picks every package again under that date: otherwise it keeps each locked version that still fits, and a newer release of a package underneath the tools (such as a security fix) isn't picked up. Run it from inside `.github/tools`: on Windows, npm 10 mistakes `npm install --prefix .github/tools` for a global install of the current folder and fails. This doesn't run any package scripts:
 
    ```bash
    node -e "console.log(new Date(Date.now() - 14 * 864e5).toISOString())"
    cd .github/tools
+   rm -rf node_modules package-lock.json
    npm install --ignore-scripts --before=2026-01-01T00:00:00.000Z
    cd ../..
    ```
 
    Replace the example date with the one the first command prints. For a release that fixes a serious security alert (the exception in step 1), the date can be later, just after that release and the fixed packages it needs, after reading their release notes; never use a later date for any other reason. If npm can't find versions that fit, wait rather than moving the date.
 
-3. Read the release notes, check that only `.github/tools/package.json` and `package-lock.json` changed, check that `npm audit --prefix .github/tools` finds no problems it didn't find before, run the checks locally (above and under [Lighthouse](#lighthouse)), and open a pull request. Say in it which `--before` date and which Node.js and npm versions were used. If a Lighthouse CI update changes the scores, compare its reports with `main` before merging.
+3. Read the release notes, check that only `.github/tools/package.json` and `package-lock.json` changed, look over every package whose version changed in the lockfile, check that `npm audit --prefix .github/tools` finds no problems it didn't find before, run the checks locally (above and under [Lighthouse](#lighthouse)), and open a pull request. Say in it which `--before` date and which Node.js and npm versions were used. If a Lighthouse CI update changes the scores, compare its reports with `main` before merging.
 
 Never change versions in `package-lock.json` by editing it directly, and don't add `overrides` to force a dependency outside the range its parent package asks for.
 
