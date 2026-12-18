@@ -223,9 +223,19 @@ The actions used by the workflows (Site checks and Lighthouse) are pinned to ful
    cd ../..
    ```
 
-   Replace the example date with the one the first command prints. For a release that fixes a serious security alert (the exception in step 1), the date can be later, just after that release and the fixed packages it needs, after reading their release notes; never use a later date for any other reason. If npm can't find versions that fit, wait rather than moving the date.
+   Replace the example date with the one the first command prints. If npm can't find versions that fit, wait rather than moving the date.
 
-3. Read the release notes, check that only `.github/tools/package.json` and `package-lock.json` changed, look over every package whose version changed in the lockfile, check that `npm audit --prefix .github/tools` finds no problems it didn't find before, run the checks locally (above and under [Lighthouse](#lighthouse)), and open a pull request. Say in it which `--before` date and which Node.js and npm versions were used. If a Lighthouse CI update changes the scores, compare its reports with `main` before merging.
+   **Serious security fix (the exception in step 1).** Don't rebuild the lockfile: a later date would then apply to every package in the tree. After reading the fixed release's notes, keep `package-lock.json` and update only the affected package, from inside `.github/tools`, with `--before` set just after the fixed release:
+
+   ```bash
+   cd .github/tools
+   npm update minimatch --ignore-scripts --before=2026-01-01T00:00:00.000Z
+   cd ../..
+   ```
+
+   (`minimatch` is an example; use the affected package. If the fix is in html-validate or Lighthouse CI itself, set its new version in `package.json` and run `npm install --ignore-scripts --before=...` the same way, without deleting anything.) Then check the lockfile diff: only that package, and anything it strictly needs, may change. Every other package stays at its locked version. Never use a later date for any other reason.
+
+3. Read the release notes, check that only `.github/tools/package.json` and `package-lock.json` changed, look over every package whose version changed in the lockfile, check that `npm audit --prefix .github/tools` finds no problems it didn't find before, run the checks locally (above and under [Lighthouse](#lighthouse)), and open a pull request. Say in it which `--before` date and which Node.js and npm versions were used. If any tool update (html-validate or Lighthouse CI) changes the Lighthouse scores, compare its reports with `main` before merging.
 
 Never change versions in `package-lock.json` by editing it directly, and don't add `overrides` to force a dependency outside the range its parent package asks for.
 
