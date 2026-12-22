@@ -9,9 +9,13 @@
 // accessibility/index.html), each of those two pages' contact email appears on
 // its own page and nowhere else, and no page loads anything from another
 // origin except the Google Maps embed.
-// And it keeps every page's Content-Security-Policy strict (see h below),
-// makes sure app.js and sw.js name no outside address (see i), and keeps every
-// link in the same tab (see j).
+// And it keeps every page's Content-Security-Policy strict and exactly as
+// expected (see h below), makes sure no script file names an outside address
+// (see i), and keeps every link in the same tab (see j).
+//
+// The page checks cover every .html, .htm, and .xhtml file GitHub Pages would
+// publish (everything outside .github/), and the script and style checks cover
+// every .js and .css file there, so a new page or file can't skip them.
 
 const fs = require('fs');
 const path = require('path');
@@ -98,8 +102,11 @@ if (indexHtml !== null) {
   });
 }
 
-// All pages: every .html file in the repo (skipping .git, node_modules, and
-// .lighthouseci, where a local Lighthouse CI run saves its reports)
+// All files in the repo (skipping .git, node_modules, and .lighthouseci, where
+// a local Lighthouse CI run saves its reports). "served" is the part GitHub
+// Pages publishes: everything outside .github/. Pages are the served .html,
+// .htm, and .xhtml files; a page that isn't one of the four known ones fails
+// the Content-Security-Policy check (h) until it is added there on purpose.
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.lighthouseci']);
 function walk(dir) {
   const out = [];
@@ -112,7 +119,8 @@ function walk(dir) {
   return out;
 }
 const allFiles = walk('.');
-const pages = allFiles.filter((f) => f.endsWith('.html'));
+const served = allFiles.filter((f) => !f.startsWith('.github/'));
+const pages = served.filter((f) => /\.(html?|xhtml)$/i.test(f));
 const PRIVACY_PAGE = 'privacy/index.html';
 const MAPS_EMBED = 'https://www.google.com/maps/embed';
 
@@ -163,13 +171,15 @@ for (const file of pages) {
 // f. Each contact email appears on its own page only: the privacy address on
 // the privacy page, the accessibility address on the accessibility page. Each
 // address is the page's name, an @, and CONTACT_DOMAIN (compared in lower
-// case). Each of those pages must have exactly one mailto: address, it must be
-// exactly that page's address (right name, so the two can't be swapped, and
-// right domain, so a typo or another domain can't slip in), and the same
-// address must be shown in the page's text, since people copy it as often as
-// they click it. No other file may contain a mailto: link or either address.
-// The full addresses are built from the name and the domain, never written
-// out here, so this script is held to the same rule as every other file.
+// case). Each of those pages must have exactly one mailto: link, to exactly
+// that page's address and nothing more (right name, so the two can't be
+// swapped; right domain, so a typo or another domain can't slip in; one
+// recipient and no "?..." part, which could add more). The same address must
+// be shown in the page's text, since people copy it as often as they click
+// it, and no other email address may be shown there. No other file in the
+// repo may contain a mailto: link or either address. The full addresses are
+// built from the name and the domain, never written out here, so this script
+// is held to the same rule as every other file.
 const CONTACT_DOMAIN = 'motetechnologygroup.com';
 const CONTACT_PAGES = [
   { file: PRIVACY_PAGE, name: 'privacy' },
@@ -181,17 +191,37 @@ const describeEmail = (email) => {
   const known = contacts.find((c) => c.email === email);
   return known ? `the ${known.name} address` : email;
 };
+// HTML can write any character as a numbered reference (&#64; or &#x40; is @,
+// &#109; is m). Read those as the characters they stand for, so an address or
+// a mailto: link can't hide from the scans below.
+const decodeRefs = (text) => text
+  .replace(/&#(x[0-9a-f]+|[0-9]+);?/gi, (whole, n) => {
+    const code = /^x/i.test(n) ? parseInt(n.slice(1), 16) : parseInt(n, 10);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+  })
+  .replace(/&commat;/gi, '@');
 for (const cp of contacts) {
-  const html = read(cp.file);
-  if (html === null) continue;
-  const emails = [...new Set([...html.matchAll(/mailto:([^"'?\s<>]+)/gi)].map((m) => m[1].toLowerCase()))];
-  if (emails.length !== 1) {
-    problems.push(`${cp.file}: expected exactly one contact email (mailto: link), found ${emails.length}`);
+  const raw = read(cp.file);
+  if (raw === null) continue;
+  const html = decodeRefs(raw);
+  // Every mailto: in the file, comments included, with everything after the
+  // colon, so extra recipients and a "?cc=..." part are seen too
+  const links = [...html.matchAll(/mailto:([^"'\s<>]*)/gi)].map((m) => m[1].toLowerCase());
+  if (links.length !== 1) {
+    problems.push(`${cp.file}: expected exactly one contact email link (mailto:), found ${links.length}`);
   }
   // The page's text: comments and tags (with their attributes) removed
   const pageText = html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, ' ').toLowerCase();
   const shown = [...new Set(pageText.match(/[a-z0-9._%+-]+@[a-z0-9.-]*[a-z0-9]/g) || [])];
-  for (const email of emails) {
+  for (const link of links) {
+    if (link.includes('?')) {
+      problems.push(`${cp.file}: the contact email link must be the address alone, with no "?..." part after it (a ?cc= or ?to= there adds recipients)`);
+    }
+    const email = link.split('?')[0];
+    if (/[,;]|%2c|%3b/.test(email)) {
+      problems.push(`${cp.file}: the contact email link must have exactly one recipient, the ${cp.name} address`);
+      continue;
+    }
     const at = email.lastIndexOf('@');
     const name = at === -1 ? email : email.slice(0, at);
     const domain = at === -1 ? '' : email.slice(at + 1);
@@ -205,13 +235,19 @@ for (const cp of contacts) {
       problems.push(`${cp.file}: the email address shown in the page's text must match the mailto: link exactly; the text shows ${shown.map(describeEmail).join(', ') || 'no email address'}`);
     }
   }
+  const others = shown.filter((e) => e !== cp.email);
+  if (others.length > 0) {
+    problems.push(`${cp.file}: the page's text shows another email address (${others.map(describeEmail).join(', ')}); only the ${cp.name} address may appear on this page`);
+  }
 }
-const textFile = /\.(html|css|js|json|md|ya?ml|toml|txt|xml|webmanifest)$/i;
+// Every file in the repo is scanned (.github/ included), whatever its name or
+// extension, except images, fonts, and other files that aren't text
+const NOT_TEXT = /\.(png|jpe?g|webp|gif|avif|ico|woff2?|ttf|otf|pdf|zip|gz)$/i;
 for (const file of allFiles) {
-  if (!(textFile.test(file) || file === 'CNAME')) continue;
+  if (NOT_TEXT.test(file)) continue;
   const text = read(file);
   if (text === null) continue;
-  const lower = text.toLowerCase();
+  const lower = decodeRefs(text).toLowerCase();
   // This script mentions mailto: itself, but it gets no pass on the addresses
   if (lower.includes('mailto:') && file !== '.github/scripts/check-site.js' && !contacts.some((c) => c.file === file)) {
     problems.push(`${file}: contains a mailto: link; contact emails may appear only on ${PRIVACY_PAGE} (privacy) and ${ACCESSIBILITY_PAGE} (accessibility)`);
@@ -243,6 +279,36 @@ function checkNotExternal(url, file, what) {
 // - homepage and 404 page: they load app.js, which registers the service
 //   worker through the Trusted Types policy named marvins-sw
 // - privacy and accessibility pages: they run no script at all
+//
+// On top of those rules, each page's WHOLE policy must match CSP_EXPECTED
+// below: the same directives with the same sources, in any order. A missing,
+// extra, misspelled, or changed directive or source fails, so does a page that
+// has no entry here, and so does a second policy tag. The tag must be a real
+// one (not inside an HTML comment) inside <head>, with nothing before it there
+// except other <meta> tags: browsers ignore a policy tag outside <head>, and a
+// policy doesn't cover what was loaded before it.
+// To change a page's policy on purpose, change the page and its entry here
+// together (and README "Stricter policies per page"). Each entry is a copy of
+// the page's content="..." value.
+const CSP_EXPECTED = {
+  'index.html': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-src https://www.google.com/maps/embed; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; require-trusted-types-for 'script'; trusted-types marvins-sw; upgrade-insecure-requests",
+  '404.html': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; require-trusted-types-for 'script'; trusted-types marvins-sw; upgrade-insecure-requests",
+  [PRIVACY_PAGE]: "default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-src 'none'; worker-src 'none'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests",
+  [ACCESSIBILITY_PAGE]: "default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-src 'none'; worker-src 'none'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests",
+};
+// Splits a policy into its directives: name -> list of sources. Browsers use
+// only the first copy of a repeated directive, so this does too.
+function parsePolicy(policy) {
+  const directives = new Map();
+  for (const part of policy.split(';')) {
+    const tokens = part.trim().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) continue;
+    const name = tokens[0].toLowerCase();
+    if (!directives.has(name)) directives.set(name, tokens.slice(1));
+  }
+  return directives;
+}
+const sameSources = (a, b) => [...new Set(a)].sort().join(' ') === [...new Set(b)].sort().join(' ');
 const CSP_REQUIRED = { 'object-src': "'none'", 'base-uri': "'self'", 'form-action': "'none'" };
 const CSP_TRUSTED_TYPES = { 'require-trusted-types-for': "'script'", 'trusted-types': 'marvins-sw' };
 const CSP_NO_SCRIPT = { 'script-src': "'none'", 'worker-src': "'none'" };
@@ -262,16 +328,36 @@ function parseAttributes(tagBody) {
   }
   return attrs;
 }
+const META_TAG = /<meta\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
 function checkCsp(html, file) {
-  const policies = [];
-  for (const m of html.matchAll(/<meta\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
+  // Comments are removed first (an unclosed one hides everything after it),
+  // so a policy tag inside <!-- ... --> doesn't count
+  const live = html.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  const tags = [];
+  for (const m of live.matchAll(META_TAG)) {
     const attrs = parseAttributes(m[1]);
-    if ((attrs['http-equiv'] || '').trim().toLowerCase() === 'content-security-policy') policies.push(attrs.content || '');
+    if ((attrs['http-equiv'] || '').trim().toLowerCase() === 'content-security-policy') tags.push({ index: m.index, content: attrs.content || '' });
   }
-  if (policies.length === 0) {
-    problems.push(`${file}: no Content-Security-Policy meta tag`);
+  if (tags.length === 0) {
+    problems.push(`${file}: no Content-Security-Policy meta tag (one inside an HTML comment doesn't count)`);
     return;
   }
+  if (tags.length > 1) {
+    problems.push(`${file}: found ${tags.length} Content-Security-Policy meta tags; a page must have exactly one`);
+  }
+  // Where the tag is: inside <head>, after nothing but other <meta> tags
+  // (stray text before it would end <head> early and leave the tag in <body>)
+  const headOpen = live.match(/<head\b[^>]*>/i);
+  const headClose = live.search(/<\/head\s*>/i);
+  for (const tag of tags) {
+    const headStart = headOpen ? headOpen.index + headOpen[0].length : -1;
+    if (headStart === -1 || headClose === -1 || tag.index < headStart || tag.index > headClose) {
+      problems.push(`${file}: the Content-Security-Policy meta tag must be inside <head>; browsers ignore one anywhere else`);
+    } else if (live.slice(headStart, tag.index).replace(META_TAG, '').trim() !== '') {
+      problems.push(`${file}: the Content-Security-Policy meta tag must come before everything in <head> except other <meta> tags, so it covers every file the page loads`);
+    }
+  }
+  const policies = tags.map((t) => t.content);
   const required = { ...CSP_REQUIRED, ...(CSP_PAGE_REQUIRED[file] || CSP_OTHER_PAGE_REQUIRED) };
   const satisfied = new Set();
   const wrongValue = {};
@@ -310,10 +396,33 @@ function checkCsp(html, file) {
       }
     }
   }
+  const reported = new Set(); // directives already named in a message below
   for (const [name, value] of Object.entries(required)) {
     if (satisfied.has(name)) continue;
+    reported.add(name);
     if (name in wrongValue) problems.push(`${file}: the Content-Security-Policy has ${name} ${wrongValue[name]}; it must be exactly ${name} ${value}`);
     else problems.push(`${file}: the Content-Security-Policy is missing ${name} ${value}`);
+  }
+  // The whole policy against the page's entry in CSP_EXPECTED
+  if (!(file in CSP_EXPECTED)) {
+    problems.push(`${file}: check-site.js has no expected Content-Security-Policy for this page; add the page to CSP_EXPECTED on purpose (and to the HTML validation, link check, and Lighthouse page lists)`);
+    return;
+  }
+  const expected = parsePolicy(CSP_EXPECTED[file]);
+  const actual = parsePolicy(policies[0]);
+  const show = (name, sources) => [name, ...sources].join(' ');
+  for (const [name, sources] of expected) {
+    if (reported.has(name)) continue;
+    if (!actual.has(name)) {
+      problems.push(`${file}: the Content-Security-Policy is missing ${show(name, sources)}; the whole policy must match this page's entry in CSP_EXPECTED (check-site.js)`);
+    } else if (!sameSources(actual.get(name), sources)) {
+      problems.push(`${file}: the Content-Security-Policy has ${show(name, actual.get(name))}; this page's entry in CSP_EXPECTED (check-site.js) has ${show(name, sources)}`);
+    }
+  }
+  for (const [name, sources] of actual) {
+    if (!expected.has(name)) {
+      problems.push(`${file}: the Content-Security-Policy has a directive that isn't expected on this page (${show(name, sources)}); check its spelling, or add it to CSP_EXPECTED (check-site.js) on purpose`);
+    }
   }
 }
 
@@ -341,20 +450,24 @@ for (const file of pages) {
   }
   checkCsp(html, file);
 }
-const stylesCss = read('styles.css');
-if (stylesCss !== null) {
-  for (const m of stylesCss.matchAll(/url\(\s*['"]?\s*((?:https?:)?\/\/[^)'"\s]+)/gi)) {
-    problems.push(`styles.css: url() loads from another origin (${m[1]})`);
+// Every style sheet GitHub Pages would publish (styles.css today)
+for (const file of served.filter((f) => /\.css$/i.test(f))) {
+  const css = read(file);
+  if (css === null) continue;
+  for (const m of css.matchAll(/url\(\s*['"]?\s*((?:https?:)?\/\/[^)'"\s]+)/gi)) {
+    problems.push(`${file}: url() loads from another origin (${m[1]})`);
   }
-  for (const m of stylesCss.matchAll(/@import\s+(?:url\()?\s*['"]?\s*((?:https?:)?\/\/[^)'"\s;]+)/gi)) {
-    problems.push(`styles.css: @import loads from another origin (${m[1]})`);
+  for (const m of css.matchAll(/@import\s+(?:url\()?\s*['"]?\s*((?:https?:)?\/\/[^)'"\s;]+)/gi)) {
+    problems.push(`${file}: @import loads from another origin (${m[1]})`);
   }
 }
 
-// i. app.js and sw.js name no outside address except the Google Maps embed.
-// Every line is scanned, comments included, so nothing can hide in a string
-// that looks like a comment. In a comment, write an address without https://.
-for (const file of ['app.js', 'sw.js']) {
+// i. No script file GitHub Pages would publish (app.js and sw.js today, and
+// any .js or .mjs file added later) names an outside address except the
+// Google Maps embed. Every line is scanned, comments included, so nothing can
+// hide in a string that looks like a comment. In a comment, write an address
+// without https://.
+for (const file of served.filter((f) => /\.m?js$/i.test(f))) {
   const text = read(file);
   if (text === null) continue;
   text.split('\n').forEach((line, i) => {
@@ -391,4 +504,4 @@ if (problems.length > 0) {
   for (const p of problems) console.error(`  - ${p}`);
   process.exit(1);
 }
-console.log('Site file check passed: PRECACHE files, manifest, JSON-LD, local references, privacy and accessibility footer links, outside requests, Content-Security-Policy, outside addresses in app.js and sw.js, and same-tab links are all fine.');
+console.log('Site file check passed: PRECACHE files, manifest, JSON-LD, local references, privacy and accessibility footer links, contact emails, outside requests, each page\'s whole Content-Security-Policy, outside addresses in script files, and same-tab links are all fine.');
