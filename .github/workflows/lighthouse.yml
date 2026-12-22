@@ -95,7 +95,10 @@ jobs:
 
       # Scores stay at 100 even when a setting is dropped, so check every
       # report's settings: disableFullPageScreenshot true, this job's form
-      # factor, and skipAudits only on the 404 page (is-crawlable)
+      # factor, and skipAudits only on the 404 page (is-crawlable). It also
+      # checks that all four pages were collected, 3 runs each and nothing
+      # else, so a collect command that lost --additive or a --url can't leave
+      # pages untested
       - name: Check Lighthouse settings
         run: node .github/scripts/check-lighthouse-settings.js ${{ matrix.form-factor }}
 
