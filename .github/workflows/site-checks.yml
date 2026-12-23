@@ -92,6 +92,7 @@ jobs:
           # Same Node.js as the HTML validation job
           node-version: "^22.22.0"
       # Offline file list, manifest, structured data, local file references,
-      # privacy and accessibility footer links, outside requests, and the
-      # Content-Security-Policy
+      # privacy and accessibility footer links, contact emails, outside
+      # requests, each page's Content-Security-Policy and referrer policy
+      # tag, and same-tab links
       - run: node .github/scripts/check-site.js
