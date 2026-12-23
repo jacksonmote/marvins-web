@@ -11,7 +11,8 @@
 // origin except the Google Maps embed.
 // And it keeps every page's Content-Security-Policy strict and exactly as
 // expected (see h below), makes sure no script file names an outside address
-// (see i), and keeps every link in the same tab (see j).
+// (see i), keeps every link in the same tab (see j), and makes sure every page
+// still has the referrer policy tag (see k).
 //
 // The page checks cover every .html, .htm, and .xhtml file GitHub Pages would
 // publish (everything outside .github/), and the script and style checks cover
@@ -329,10 +330,24 @@ function parseAttributes(tagBody) {
   return attrs;
 }
 const META_TAG = /<meta\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+// A page without its HTML comments (an unclosed one hides everything after it)
+const withoutComments = (html) => html.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+// Where a <meta> tag sits in a page whose comments are already removed, given
+// the tag's position: 'ok' when it is inside <head> with nothing before it
+// there except other <meta> tags, 'outside' when it isn't inside <head>, and
+// 'late' when something else in <head> comes first (stray text before it would
+// end <head> early and leave the tag in <body>)
+function metaPlacement(live, index) {
+  const headOpen = live.match(/<head\b[^>]*>/i);
+  const headClose = live.search(/<\/head\s*>/i);
+  const headStart = headOpen ? headOpen.index + headOpen[0].length : -1;
+  if (headStart === -1 || headClose === -1 || index < headStart || index > headClose) return 'outside';
+  return live.slice(headStart, index).replace(META_TAG, '').trim() === '' ? 'ok' : 'late';
+}
 function checkCsp(html, file) {
-  // Comments are removed first (an unclosed one hides everything after it),
-  // so a policy tag inside <!-- ... --> doesn't count
-  const live = html.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  // Comments are removed first, so a policy tag inside <!-- ... --> doesn't
+  // count
+  const live = withoutComments(html);
   const tags = [];
   for (const m of live.matchAll(META_TAG)) {
     const attrs = parseAttributes(m[1]);
@@ -346,14 +361,11 @@ function checkCsp(html, file) {
     problems.push(`${file}: found ${tags.length} Content-Security-Policy meta tags; a page must have exactly one`);
   }
   // Where the tag is: inside <head>, after nothing but other <meta> tags
-  // (stray text before it would end <head> early and leave the tag in <body>)
-  const headOpen = live.match(/<head\b[^>]*>/i);
-  const headClose = live.search(/<\/head\s*>/i);
   for (const tag of tags) {
-    const headStart = headOpen ? headOpen.index + headOpen[0].length : -1;
-    if (headStart === -1 || headClose === -1 || tag.index < headStart || tag.index > headClose) {
+    const placement = metaPlacement(live, tag.index);
+    if (placement === 'outside') {
       problems.push(`${file}: the Content-Security-Policy meta tag must be inside <head>; browsers ignore one anywhere else`);
-    } else if (live.slice(headStart, tag.index).replace(META_TAG, '').trim() !== '') {
+    } else if (placement === 'late') {
       problems.push(`${file}: the Content-Security-Policy meta tag must come before everything in <head> except other <meta> tags, so it covers every file the page loads`);
     }
   }
@@ -426,7 +438,48 @@ function checkCsp(html, file) {
   }
 }
 
-const LOADING_REL = /(^|\s)(stylesheet|icon|apple-touch-icon|mask-icon|manifest|preload|prefetch|modulepreload|preconnect|dns-prefetch|prerender)(\s|$)/i;
+// k. Every page keeps its referrer policy tag, written exactly as
+//   <meta name="referrer" content="strict-origin-when-cross-origin">
+// With that policy, another site a visitor goes to from here (or the Google
+// map) is told only this site's address, never which page they were on, and
+// nothing at all when the other address is plain http. The privacy page's "including
+// that you came from this site" depends on it: a looser value such as
+// unsafe-url or no-referrer-when-downgrade would also send the page's path.
+// So each page must have exactly one such tag, counted over the whole page
+// outside HTML comments (a second one could change the policy), with exactly
+// that content value, placed like the Content-Security-Policy tag: inside
+// <head>, with nothing before it there except other <meta> tags, so it is
+// already in force for every request the page makes.
+const REFERRER_POLICY = 'strict-origin-when-cross-origin';
+function checkReferrer(html, file) {
+  const live = withoutComments(html);
+  const tags = [];
+  for (const m of live.matchAll(META_TAG)) {
+    const attrs = parseAttributes(m[1]);
+    if ((attrs.name || '').trim().toLowerCase() === 'referrer') tags.push({ index: m.index, content: attrs.content });
+  }
+  const wanted = `<meta name="referrer" content="${REFERRER_POLICY}">`;
+  if (tags.length === 0) {
+    problems.push(`${file}: no referrer policy meta tag; every page needs ${wanted} (one inside an HTML comment doesn't count)`);
+    return;
+  }
+  if (tags.length > 1) {
+    problems.push(`${file}: found ${tags.length} referrer policy meta tags; a page must have exactly one, ${wanted}`);
+  }
+  for (const tag of tags) {
+    if (tag.content !== REFERRER_POLICY) {
+      problems.push(`${file}: the referrer policy meta tag has ${tag.content === undefined ? 'no content value' : `content="${tag.content}"`}; it must be exactly content="${REFERRER_POLICY}" (the privacy page's promise about what other sites are told depends on it)`);
+    }
+    const placement = metaPlacement(live, tag.index);
+    if (placement === 'outside') {
+      problems.push(`${file}: the referrer policy meta tag must be inside <head>, like the Content-Security-Policy tag`);
+    } else if (placement === 'late') {
+      problems.push(`${file}: the referrer policy meta tag must come before everything in <head> except other <meta> tags, so it is in force for every request the page makes`);
+    }
+  }
+}
+
+const LOADING_REL =/(^|\s)(stylesheet|icon|apple-touch-icon|mask-icon|manifest|preload|prefetch|modulepreload|preconnect|dns-prefetch|prerender)(\s|$)/i;
 for (const file of pages) {
   const html = file === 'index.html' ? indexHtml : read(file);
   if (html === null) continue;
@@ -449,6 +502,7 @@ for (const file of pages) {
     if (!attrValue(m, 1).trim().startsWith(MAPS_EMBED)) problems.push(`${file}: data-map-src must start with ${MAPS_EMBED}`);
   }
   checkCsp(html, file);
+  checkReferrer(html, file);
 }
 // Every style sheet GitHub Pages would publish (styles.css today)
 for (const file of served.filter((f) => /\.css$/i.test(f))) {
@@ -504,4 +558,4 @@ if (problems.length > 0) {
   for (const p of problems) console.error(`  - ${p}`);
   process.exit(1);
 }
-console.log('Site file check passed: PRECACHE files, manifest, JSON-LD, local references, privacy and accessibility footer links, contact emails, outside requests, each page\'s whole Content-Security-Policy, outside addresses in script files, and same-tab links are all fine.');
+console.log('Site file check passed: PRECACHE files, manifest, JSON-LD, local references, privacy and accessibility footer links, contact emails, outside requests, each page\'s whole Content-Security-Policy, outside addresses in script files, same-tab links, and each page\'s referrer policy tag are all fine.');

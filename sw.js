@@ -2,7 +2,9 @@
  *
  * Strategy: network first. When the phone is online, every request goes to
  * the live site, so menu and price updates show up immediately. The saved
- * copy is only used when there's no connection (or it's too slow to answer).
+ * copy is only used when there's no connection (or it's too slow to answer),
+ * or when the server answers with an error of its own (status 500 to 599) and
+ * that address has a saved copy.
  * When it's too slow, the network's answer is still saved when it arrives, so
  * the next visit gets the newer copy. While that late save is still running, a
  * newly published sw.js waits to take over until it finishes (Firefox and
@@ -90,15 +92,30 @@ function networkFirst(event) {
   // way the next visit gets the newer copy.
   event.waitUntil(network.then(() => saving).catch(() => {}));
 
-  return withTimeout(network).catch(async (err) => {
-    const cache = await caches.open(CACHE);
-    const cached = await cache.match(request, { ignoreSearch: true });
-    if (cached) return cached;
-    if (request.mode === 'navigate') {
-      return (await cache.match('/')) || (await cache.match('/404.html'));
+  return withTimeout(network).then(
+    // The server answered. A server error (status 500 to 599) is replaced by
+    // this address's saved copy when there is one; with no saved copy, the
+    // error goes through unchanged. Everything else, a 404 included, goes
+    // through as it is.
+    async (response) => {
+      if (response.status < 500 || response.status > 599) return response;
+      const cached = await caches.open(CACHE)
+        .then((cache) => cache.match(request, { ignoreSearch: true }))
+        .catch(() => undefined);
+      return cached || response;
+    },
+    // No connection, or too slow: the saved copy, or for a page address with
+    // no saved copy, the saved homepage
+    async (err) => {
+      const cache = await caches.open(CACHE);
+      const cached = await cache.match(request, { ignoreSearch: true });
+      if (cached) return cached;
+      if (request.mode === 'navigate') {
+        return (await cache.match('/')) || (await cache.match('/404.html'));
+      }
+      throw err;
     }
-    throw err;
-  });
+  );
 }
 
 self.addEventListener('fetch', (event) => {
