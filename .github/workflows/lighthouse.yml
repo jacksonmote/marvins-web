@@ -65,7 +65,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # Node.js 22, at least 22.22: Lighthouse CI 0.16 (Lighthouse 13) needs
+          # Node.js 22, at least 22.22: Lighthouse CI 0.18 (Lighthouse 13) needs
           # 22.19 and html-validate 11 needs 22.22, from the same lockfile. The
           # newer 22.x already on the runner is used as is.
           node-version: "^22.22.0"

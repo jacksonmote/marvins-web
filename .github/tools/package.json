@@ -3,7 +3,7 @@
   "private": true,
   "description": "CI-only tools (HTML validation and Lighthouse CI) used by the GitHub Actions workflows. Not part of the website: no page loads anything from here.",
   "devDependencies": {
-    "@lhci/cli": "0.16.1",
+    "@lhci/cli": "0.18.0",
     "html-validate": "11.25.0"
   }
 }
