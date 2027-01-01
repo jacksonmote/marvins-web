@@ -231,11 +231,11 @@ The actions used by the workflows (Site checks and Lighthouse) are pinned to ful
 
    ```bash
    cd .github/tools
-   npm update minimatch --ignore-scripts --before=2026-01-01T00:00:00.000Z
+   npm update ws --ignore-scripts --before=2026-01-01T00:00:00.000Z
    cd ../..
    ```
 
-   (`minimatch` is an example; use the affected package.) Then check the lockfile diff: only that package, and anything it strictly needs, may change. Every other package stays at its locked version. Never use a later date for any other reason.
+   (`ws` is an example; use the affected package.) Then check the lockfile diff: only that package, and anything it strictly needs, may change. Every other package stays at its locked version. Never use a later date for any other reason.
 
    If the fix is in html-validate or Lighthouse CI itself, set its new version in `package.json` and run `npm install --ignore-scripts --before=...` the same way (date just after the fixed release), without deleting anything. A 14-day date can't be used for this, because npm then refuses the tool's own new version. So the exception covers only that tool's own new version: every other package the lockfile diff adds or moves must still have been out for at least 14 days (look each one up with `npm view <package> time --json`). If any of them hasn't, undo the change and wait.
 
